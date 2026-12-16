@@ -37,9 +37,6 @@ struct PlayerView: View {
     @State private var showCustomCoverPicker = false
     @State private var showSoftwareVolume = false
     @AppStorage(BeansBackendSettings.downloadUnlockKey) private var downloadFeatureUnlocked = false
-    /// 下载完成后直接弹原生分享（用户自行选择保存或转发）
-    @State private var shareFile: ShareFileItem?
-    @State private var sharedFileURL: URL?
     @State private var showAddToLocalPlaylist = false
     @State private var showPlayerSettings = false
     @AppStorage(FoliaPreferences.enabledKey) private var foliaStageEnabled = false
@@ -1031,9 +1028,6 @@ struct PlayerView: View {
         .sheet(isPresented: $showSoftwareVolume) {
             BeansSoftwareVolumeSheetHost()
                 .environmentObject(player)
-        }
-        .sheet(item: $shareFile, onDismiss: cleanupSharedFile) { item in
-            ShareSheet(items: [item.url])
         }
         .sheet(isPresented: $showAddToLocalPlaylist) {
             if let song {
@@ -5105,6 +5099,7 @@ struct PlayerView: View {
 
     // MARK: - 下载
 
+    @MainActor
     private func downloadCurrent(_ quality: DownloadQuality) async {
         guard let song else { return }
         UserDefaults.standard.set(quality.rawValue, forKey: ThirdPartyAudioQuality.downloadStorageKey)
@@ -5119,24 +5114,20 @@ struct PlayerView: View {
                 ToastCenter.shared.show("下载完成：\(downloadResult.actualQuality.displayName)", duration: 2)
             }
             BeansLogger.shared.log(
-                "下载完成，弹出分享：\(song.name)（请求=\(downloadResult.requestedQuality.rawValue) 实际=\(downloadResult.actualQuality.rawValue)\(downloadResult.downgraded ? "，已自动降级" : "")）",
+                "下载完成，准备弹出分享：\(song.name)（请求=\(downloadResult.requestedQuality.rawValue) 实际=\(downloadResult.actualQuality.rawValue)\(downloadResult.downgraded ? "，已自动降级" : "")）",
                 level: .info
             )
-            sharedFileURL = downloadResult.url
-            shareFile = ShareFileItem(url: downloadResult.url)
+            if !SharePresenter.present(
+                urls: [downloadResult.url],
+                cleanupAfterDismissal: true
+            ) {
+                BeansLogger.shared.log("下载完成，但分享面板未能弹出：\(song.name)", level: .error)
+                ToastCenter.shared.show("下载完成，但无法打开分享面板", duration: 3)
+            }
         case .failure(let error):
             BeansLogger.shared.log("下载失败：\(song.name) - \(error.localizedDescription)", level: .error)
             ToastCenter.shared.show("下载失败：\(error.localizedDescription)", duration: 3)
         }
-    }
-
-    /// 分享面板关闭后清理临时下载文件（不占用户存储）
-    private func cleanupSharedFile() {
-        if let url = sharedFileURL {
-            try? FileManager.default.removeItem(at: url)
-        }
-        sharedFileURL = nil
-        shareFile = nil
     }
 
     // MARK: - 动作
@@ -7185,9 +7176,17 @@ struct ShareSheet: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
         let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
-        // iPad 弹出需要 popover 锚点，否则会崩溃
+        // iPad 弹出需要 popover 锚点；iOS 15+ 缺少 sourceRect 时会显示为空白。
+        controller.loadViewIfNeeded()
+        let sourceView = controller.view!
         if let popover = controller.popoverPresentationController {
-            popover.sourceView = controller.view
+            popover.sourceView = sourceView
+            popover.sourceRect = CGRect(
+                x: sourceView.bounds.midX,
+                y: sourceView.bounds.midY,
+                width: 1,
+                height: 1
+            )
             popover.permittedArrowDirections = []
         }
         return controller

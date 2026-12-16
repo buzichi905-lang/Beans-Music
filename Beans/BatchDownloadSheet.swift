@@ -11,7 +11,6 @@ struct BatchDownloadSheet: View {
     let title: String
 
     @State private var selectedQuality: DownloadQuality
-    @State private var showShareSheet = false
 
     init(songs: [Song], title: String = "批量下载") {
         self.songs = songs
@@ -92,7 +91,9 @@ struct BatchDownloadSheet: View {
                             }
                         } else if !downloader.downloadedFiles.isEmpty {
                             Button {
-                                showShareSheet = true
+                                if !SharePresenter.present(urls: downloader.downloadedFiles) {
+                                    ToastCenter.shared.show("无法打开分享面板", duration: 2)
+                                }
                             } label: {
                                 Label("分享已下载歌曲（\(downloader.downloadedFiles.count)）", systemImage: "square.and.arrow.up")
                             }
@@ -138,9 +139,6 @@ struct BatchDownloadSheet: View {
                     Button("关闭") { dismiss() }
                 }
             }
-        }
-        .sheet(isPresented: $showShareSheet) {
-            ShareSheet(items: downloader.downloadedFiles)
         }
         .onDisappear {
             if downloader.isDownloading {

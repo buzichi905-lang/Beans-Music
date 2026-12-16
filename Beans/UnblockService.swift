@@ -67,6 +67,7 @@ enum UnblockService {
         let candidatePlatforms = sourceCandidates(for: songSource, includeFallbacks: fallbackEnabled)
 
         for candidate in candidatePlatforms {
+            guard !Task.isCancelled else { return nil }
             let sources = UnblockSourceStore.shared.sources
                 .filter { source in
                     guard source.enabled else { return false }
@@ -357,6 +358,7 @@ enum UnblockService {
             return nil
         }
         for songID in songIDs {
+            guard !Task.isCancelled else { return nil }
             var baseURLString = source.template
             let idValues: [String: String] = [
                 "{id}": songID,
@@ -377,9 +379,11 @@ enum UnblockService {
             baseURLString = baseURLString.replacingOccurrences(of: "{keyword}", with: urlEncoded(keyword))
             baseURLString = baseURLString.replacingOccurrences(of: "{artist}", with: urlEncoded(artists))
             for quality in qualityCandidates(for: source, songSource: songSource, preferredQuality: preferredQuality) {
+                guard !Task.isCancelled else { return nil }
                 let urlString = replacingQualityPlaceholders(in: baseURLString, with: quality)
                 if !apiKeys.isEmpty {
                     for (originalIndex, apiKey) in apiKeys {
+                        guard !Task.isCancelled else { return nil }
                         let keyedURLString = apiKeyPlaceholders.reduce(urlString) { result, placeholder in
                             result.replacingOccurrences(of: placeholder, with: urlEncoded(apiKey))
                         }
@@ -451,7 +455,9 @@ enum UnblockService {
 
         let qualities = qualityCandidates(for: source, songSource: songSource, preferredQuality: preferredQuality)
         for songID in songIDs {
+            guard !Task.isCancelled else { return nil }
             for quality in qualities {
+                guard !Task.isCancelled else { return nil }
                 if let resolved = await LXScriptSourceRunner.shared.resolve(
                     source: source,
                     script: script,

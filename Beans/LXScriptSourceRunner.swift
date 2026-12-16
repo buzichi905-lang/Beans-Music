@@ -430,6 +430,11 @@ final class BeansLXScriptRuntime {
 
     private let sourceID: String
     private let queue = DispatchQueue(label: "Beans.LXScriptRuntime")
+    /// A JSContext can only have one LX `musicUrl` invocation in flight: the
+    /// invocation bridge stores its payload/done callback in globals. Serialize
+    /// requests per source, while still allowing different sources to run at
+    /// the same time on their own JSContexts.
+    private let requestLock = NSLock()
     private let context: JSContext
     private let bridge: BeansLXScriptBridge
     private let timers: BeansLXScriptTimerBridge
@@ -674,6 +679,9 @@ final class BeansLXScriptRuntime {
     }
 
     func invokeRequest(payload: [String: Any], timeout: TimeInterval = 12) -> Any? {
+        requestLock.lock()
+        defer { requestLock.unlock() }
+
         let semaphore = DispatchSemaphore(value: 0)
         var result: Any?
         let resultLock = NSLock()
@@ -762,6 +770,13 @@ final class LXScriptSourceRunner {
     static let shared = LXScriptSourceRunner()
 
     private let runtimeQueue = DispatchQueue(label: "Beans.LXScriptSourceRunner")
+    /// Per-source runtimes can execute concurrently; only cache access and
+    /// runtime creation are serialized on `runtimeQueue`.
+    private let executionQueue = DispatchQueue(
+        label: "Beans.LXScriptSourceRunner.execution",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
     private var cache: [String: BeansLXScriptRuntime] = [:]
 
     struct SourceCheckResult: Sendable {
@@ -853,26 +868,32 @@ final class LXScriptSourceRunner {
     ) async -> UnblockService.Resolved? {
         await withCheckedContinuation { continuation in
             runtimeQueue.async {
-                continuation.resume(returning: self.resolveSync(
-                    source: source,
-                    script: script,
-                    songSource: songSource,
-                    songID: songID,
-                    qqMid: qqMid,
-                    qqMediaMid: qqMediaMid,
-                    kugouID: kugouID,
-                    name: name,
-                    artists: artists,
-                    quality: quality,
-                    excludedHosts: excludedHosts
-                ))
+                guard let runtime = self.runtime(for: source, script: script) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                self.executionQueue.async {
+                    continuation.resume(returning: self.resolveSync(
+                        runtime: runtime,
+                        source: source,
+                        songSource: songSource,
+                        songID: songID,
+                        qqMid: qqMid,
+                        qqMediaMid: qqMediaMid,
+                        kugouID: kugouID,
+                        name: name,
+                        artists: artists,
+                        quality: quality,
+                        excludedHosts: excludedHosts
+                    ))
+                }
             }
         }
     }
 
     private func resolveSync(
+        runtime: BeansLXScriptRuntime,
         source: ThirdPartySource,
-        script: String,
         songSource: SongSource,
         songID: String,
         qqMid: String?,
@@ -883,7 +904,6 @@ final class LXScriptSourceRunner {
         quality: String,
         excludedHosts: Set<String>
     ) -> UnblockService.Resolved? {
-        let runtime = runtime(for: source, script: script)
         let payload: [String: Any] = [
             "action": "musicUrl",
             "source": providerCode(for: songSource),
@@ -900,7 +920,7 @@ final class LXScriptSourceRunner {
                 )
             ]
         ]
-        guard let raw = runtime?.invokeRequest(payload: payload) else { return nil }
+        guard let raw = runtime.invokeRequest(payload: payload) else { return nil }
         guard let urlString = extractURLString(from: raw),
               let url = URL(string: urlString),
               let playable = playableURL(url, excludedHosts: excludedHosts) else {

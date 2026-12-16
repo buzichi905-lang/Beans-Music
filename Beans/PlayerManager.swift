@@ -1550,7 +1550,11 @@ final class PlayerManager: NSObject, ObservableObject {
                         )
                     }
                     self.playbackStallWorkItem = stall
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: stall)
+                    // Use a shorter stall budget so a dead custom source is
+                    // abandoned and the next source gets a chance quickly. The
+                    // old 8s wait was longer than the 4s source request timeout,
+                    // making a failed switch feel stuck.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: stall)
                     return
                 }
                 self.playbackStallWorkItem?.cancel()
