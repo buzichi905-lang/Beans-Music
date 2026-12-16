@@ -82,7 +82,7 @@ targets:
   BeansLiveActivity:
     type: app-extension
     platform: iOS
-    deploymentTarget: "15.0"
+    deploymentTarget: "16.1"
     sources:
       - BeansLiveActivity
       - BeansLiveActivityShared
